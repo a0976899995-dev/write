@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Elemental Fury - 最終傳奇版</title>
+    <style>
+        :root { --gold: #f1c40f; --blue: #00faff; --red: #ff416c; --bg-dark: #0f0f1b; --locked: #444; }
+        body { background-color: #000; color: white; font-family: "Microsoft JhengHei", sans-serif; margin: 0; overflow: hidden; }
+        
+        /* 畫面層級管理 */
+        .screen { display: none; width: 100vw; height: 100vh; position: fixed; top: 0; left: 0; flex-direction: column; align-items: center; z-index: 10; }
+        .active { display: flex; }
+
+        /* 1. 首頁 (修正背景不顯示問題) */
+        #startScreen { 
+            background: url('cover_bg.png') no-repeat center; 
+            background-size: contain; 
+            background-color: #000;
+            justify-content: center; 
+            z-index: 1000; /* 確保在最上層 */
+        }
+        .invisible-btn { position: absolute; top: 23%; width: 220px; height: 65px; background: transparent; border: none; cursor: pointer; }
+
+        /* 2. 冒險者大廳 (城堡背景) */
+        #mainHub { background: url('hub_bg.png') no-repeat center; background-size: cover; justify-content: center; gap: 15px; position: relative; }
+        #mainHub::before { content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.4); z-index: 0; }
+        #mainHub > * { z-index: 1; }
+
+        .nav-card { width: 85%; max-width: 380px; padding: 18px; background: rgba(0, 0, 0, 0.6); border: 1.5px solid var(--gold); border-radius: 12px; text-align: center; cursor: pointer; transition: 0.2s; font-size: 16px; font-weight: bold; backdrop-filter: blur(5px); }
+        .nav-card:hover:not(.disabled) { background: rgba(241, 196, 15, 0.2); transform: translateY(-3px); }
+        .nav-card.disabled { border-color: var(--locked); color: var(--locked); cursor: not-allowed; opacity: 0.6; }
+
+        /* 3. 背包與編隊 */
+        #backpackScreen { background: #121225; padding-top: 80px; }
+        .inventory-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 20px; width: 95%; overflow-y: auto; max-height: 70vh; }
+        .hero-slot { background: rgba(255,255,255,0.05); border: 1px solid #444; border-radius: 8px; padding: 10px; text-align: center; position: relative; }
+        .hero-slot.in-team { border: 2.5px solid var(--blue); box-shadow: 0 0 15px var(--blue); }
+        .hero-thumb { width: 75px; height: 75px; background-size: cover; background-position: center; border-radius: 5px; margin: 0 auto 5px; }
+
+        /* 4. 召喚區 */
+        #gachaScreen { background: url('gacha_bg.png') no-repeat center; background-size: cover; justify-content: center; align-items: center; }
+        .gacha-btn-pure { background: none; border: none; color: white; font-size: 32px; font-weight: bold; cursor: pointer; text-shadow: 0 0 15px var(--blue); transition: 0.3s; }
+
+        /* 5. 戰鬥畫面 */
+        .battle-top { width: 100%; height: 45vh; background: url('game_bg.png') center/cover; position: relative; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 25px; gap: 20px; }
+        .monster-container { display: flex; flex-direction: column; align-items: center; position: relative; }
+        .monster-sprite { width: 130px; height: 130px; background-size: contain; background-repeat: no-repeat; cursor: help; }
+        
+        .hp-outer { width: 300px; height: 20px; background: #222; border-radius: 10px; border: 1.5px solid #555; overflow: hidden; margin: 5px; position: relative; }
+        .hp-inner { height: 100%; transition: width 0.3s; }
+        .hp-text { position: absolute; width: 100%; text-align: center; font-size: 13px; line-height: 20px; font-weight: bold; color: white; text-shadow: 1px 1px 2px #000; }
+        
+        .hero-card { width: 60px; height: 60px; border: 2px solid #444; border-radius: 8px; background-size: cover; background-position: center; cursor: pointer; position: relative; }
+        .hero-card.ready { border-color: var(--blue); box-shadow: 0 0 12px var(--blue); transform: translateY(-3px); }
+
+        .board { display: grid; grid-template-columns: repeat(6, 60px); grid-template-rows: repeat(5, 60px); gap: 8px; background: rgba(0,0,0,0.85); padding: 10px; border-radius: 10px; border: 2px solid #333; touch-action: none; }
+        .orb { width: 60px; height: 60px; border-radius: 50%; background-size: cover; }
+        
+        /* 懸停資訊欄 */
+        .info-tooltip { position: fixed; background: rgba(0, 0, 0, 0.9); border: 1px solid var(--blue); padding: 12px; border-radius: 10px; display: none; pointer-events: none; z-index: 5000; min-width: 170px; backdrop-filter: blur(5px); }
+        .btn-back { position: absolute; top: 20px; left: 20px; padding: 10px 20px; background: rgba(0,0,0,0.6); border: 1px solid #555; color: white; border-radius: 5px; cursor: pointer; z-index: 100; }
+    </style>
+</head>
+<body>
+
+    <div id="infoTooltip" class="info-tooltip"></div>
+
+    <div id="startScreen" class="screen active">
+        <button class="invisible-btn" onclick="initApp()"></button>
+    </div>
+
+    <div id="mainHub" class="screen">
+        <div class="top-bar">魔法石: <span id="stoneUI">10</span></div>
+        <h2 style="color:var(--gold); text-shadow: 0 0 10px #000;">城堡大廳</h2>
+        <div class="nav-card" id="stg1" onclick="selectStage(1)">⚔️ 第一關：試煉森林 (3小關)</div>
+        <div class="nav-card disabled" id="stg2" onclick="selectStage(2)">⚔️ 第二關：怪獸峽谷 (3小關)</div>
+        <div class="nav-card disabled" id="stg3" onclick="selectStage(3)">⚔️ 第三關：魔王祭壇 (3小關)</div>
+        <div class="nav-card" style="border-color: #666;" onclick="openBackpack()">🎒 角色強化 (LvUp)</div>
+        <div class="nav-card" style="border-color: var(--blue);" onclick="openTeamEdit()">🛡️ 隊伍編隊</div>
+        <div class="nav-card" style="border-color: #a0f;" onclick="switchScreen('gachaScreen')">💎 前往召喚祭壇</div>
+    </div>
+
+    <div id="backpackScreen" class="screen">
+        <button class="btn-back" onclick="switchScreen('mainHub')">返回大廳</button>
+        <h2 id="packTitle">角色管理</h2>
+        <div class="inventory-grid" id="invGrid"></div>
+        <p id="packHint" style="font-size: 12px; color: #888; padding: 10px; text-align: center;"></p>
+    </div>
+
+    <div id="gachaScreen" class="screen">
+        <button class="btn-back" onclick="switchScreen('mainHub')">返回大廳</button>
+        <button class="gacha-btn-pure" onclick="doGacha()">點擊召喚</button>
+    </div>
+
+    <div id="gameScreen" class="screen">
+        <div class="battle-top" id="monsterArea"></div>
+        <div class="battle-bottom" style="width:100%; height:55vh; background:#000; display:flex; flex-direction:column; align-items:center;">
+            <div id="heroTeam" style="display:flex; gap:10px; margin:15px 0; height: 65px;"></div>
+            <div class="hp-outer">
+                <div id="pHpBar" class="hp-inner" style="background: linear-gradient(to right, #2ecc71, #27ae60); width: 100%;"></div>
+                <div id="pHpText" class="hp-text"></div>
+            </div>
+            <div id="comboUI" style="height:35px; color:var(--gold); font-weight:bold; font-size:24px;"></div>
+            <div class="board" id="gameBoard"></div>
+        </div>
+    </div>
+
+    <script>
+        const heroDB = [
+            { id:'fire', name:'熔岩領主', img:'hero_fire.png', cd:6, effect:'damage', val:2500, msg:'烈焰大爆發！' },
+            { id:'water', name:'碧波聖女', img:'hero_water.png', cd:8, effect:'heal', val:1500, msg:'治癒之泉！' },
+            { id:'wood', name:'森之守護者', img:'hero_wood.png', cd:7, effect:'heart', val:6, msg:'自然恩賜！' },
+            { id:'light', name:'聖光裁決者', img:'hero_light.png', cd:10, effect:'shuffle', val:0, msg:'聖光洗禮！' },
+            { id:'dark', name:'影之暗殺者', img:'hero_dark.png', cd:5, effect:'damage', val:4000, msg:'暗影爆發！' }
+        ];
+
+        let stones = 10, unlockedStages = 1, currentPlayingStage = 1, currentWave = 1;
+        let myBackpack = [{...heroDB[0], level: 1, uid: Date.now()}];
+        let currentTeamUids = [myBackpack[0].uid];
+        let mode = "upgrade"; 
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let moveBuffer = null, playerHP, playerMaxHP, teamInBattle = [], monsters = [], boardData = [], isDragging = false, dragIdx = null;
+        const colors = ['water', 'fire', 'wood', 'light', 'dark', 'heart'];
+        const bgm = new Audio('bgm.mp3'); bgm.loop = true;
+
+        async function initApp() {
+            if (audioCtx.state === 'suspended') await audioCtx.resume();
+            try {
+                const res = await fetch('move.m4a');
+                const ab = await res.arrayBuffer();
+                moveBuffer = await audioCtx.decodeAudioData(ab);
+            } catch(e) {}
+            bgm.play(); switchScreen('mainHub'); updateHubUI();
+        }
+
+        function playMoveSound() {
+            if (!moveBuffer || audioCtx.state !== 'running') return;
+            const source = audioCtx.createBufferSource(); source.buffer = moveBuffer; source.connect(audioCtx.destination); source.start(0);
+        }
+
+        function switchScreen(id) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+        }
+
+        function updateHubUI() {
+            document.getElementById('stoneUI').innerText = stones;
+            for (let i = 1; i <= 3; i++) {
+                const btn = document.getElementById(`stg${i}`);
+                if (btn) btn.classList.toggle('disabled', i > unlockedStages);
+            }
+        }
+
+        function doGacha() {
+            if (stones < 5) return alert("魔法石不足！");
+            stones -= 5;
+            let res = heroDB[Math.floor(Math.random()*heroDB.length)];
+            myBackpack.push({...res, level: 1, uid: Date.now()});
+            updateHubUI(); alert("獲得了新英雄：" + res.name);
+        }
+
+        function openBackpack() { mode = "upgrade"; document.getElementById('packTitle').innerText = "角色強化"; document.getElementById('packHint').innerText = "點擊角色，消耗一張重複卡片升級 (Lv x1.2 威力)"; switchScreen('backpackScreen'); renderPack(); }
+        function openTeamEdit() { mode = "edit"; document.getElementById('packTitle').innerText = "隊伍編隊"; document.getElementById('packHint').innerText = "點擊選擇上場英雄 (每人 2000 HP)"; switchScreen('backpackScreen'); renderPack(); }
+
+        function renderPack() {
+            const grid = document.getElementById('invGrid');
+            grid.innerHTML = '';
+            myBackpack.forEach(h => {
+                const isInTeam = currentTeamUids.includes(h.uid);
+                const div = document.createElement('div');
+                div.className = `hero-slot ${isInTeam ? 'in-team' : ''}`;
+                div.innerHTML = `<div style="position:absolute;top:5px;right:5px;background:var(--gold);color:black;font-size:10px;padding:2px;border-radius:3px;font-weight:bold;">Lv.${h.level}</div><div class="hero-thumb" style="background-image:url('${h.img}')"></div><div style="font-size:11px;">${h.name}</div>`;
+                div.onclick = () => {
+                    if (mode === "edit") {
+                        if (isInTeam) { if (currentTeamUids.length > 1) currentTeamUids = currentTeamUids.filter(id => id !== h.uid); }
+                        else { if (currentTeamUids.length < 5) currentTeamUids.push(h.uid); }
+                    } else {
+                        let matIdx = myBackpack.findIndex(m => m.id === h.id && m.uid !== h.uid);
+                        if (matIdx !== -1) { h.level++; myBackpack.splice(matIdx, 1); currentTeamUids = currentTeamUids.filter(id => myBackpack.some(p => p.uid === id)); alert("升級成功！目前 Lv." + h.level); }
+                        else alert("需要另一張相同的卡片作為素材！");
+                    }
+                    renderPack();
+                };
+                grid.appendChild(div);
+            });
+        }
+
+        function selectStage(s) { if (s <= unlockedStages) { currentPlayingStage = s; currentWave = 1; startBattle(); } }
+
+        function startBattle() {
+            switchScreen('gameScreen');
+            teamInBattle = myBackpack.filter(h => currentTeamUids.includes(h.uid)).map(h => ({
+                ...h, currentCD: h.cd, power: h.val * (1 + (h.level - 1) * 0.2)
+            }));
+            playerMaxHP = teamInBattle.length * 2000;
+            playerHP = playerMaxHP;
+            setTimeout(() => { initBattleStage(); initBoard(); }, 50);
+        }
+
+        function initBattleStage() {
+            const area = document.getElementById('monsterArea');
+            area.innerHTML = ''; monsters = [];
+            let count = (currentPlayingStage === 2) ? 2 : (currentPlayingStage === 3 ? (Math.random()>0.5?2:1) : 1);
+            for(let i=0; i<count; i++) {
+                let m = { 
+                    id: i, 
+                    maxHp: (1000 + (currentPlayingStage * 2000)) * (currentWave * 0.8), 
+                    hp: (1000 + (currentPlayingStage * 2000)) * (currentWave * 0.8), 
+                    atk: (350 + (currentPlayingStage * 250)) * (currentWave * 0.75), 
+                    currentCD: 3, 
+                    img: `monster${(Math.floor(Math.random()*3)+1)}.png`, 
+                    name: `Wave ${currentWave} 魔物` 
+                };
+                monsters.push(m);
+                const mDiv = document.createElement('div');
+                mDiv.className = 'monster-container'; mDiv.id = `m-cont-${m.id}`;
+                mDiv.innerHTML = `<div style="position:absolute;top:-25px;background:red;padding:2px 8px;border-radius:5px;font-size:12px;border:1px solid white;">CD ${m.currentCD}</div><div class="monster-sprite" style="background-image:url('${m.img}')"></div><div class="hp-outer" style="width:110px; height:8px;"><div id="m-hp-${m.id}" class="hp-inner" style="background:var(--red); width:100%;"></div></div>`;
+                mDiv.onmousemove = (e) => { const tip = document.getElementById('infoTooltip'); tip.style.display = 'block'; tip.style.left = (e.clientX + 15) + 'px'; tip.style.top = (e.clientY + 15) + 'px'; tip.innerHTML = `<b>${m.name}</b><br>HP: ${Math.ceil(m.hp)}<br>預計傷害: ${Math.ceil(m.atk)}`; };
+                mDiv.onmouseleave = () => document.getElementById('infoTooltip').style.display = 'none';
+                area.appendChild(mDiv);
+            }
+            document.getElementById('comboUI').innerText = `Wave ${currentWave}/3`;
+            updateBattleUI();
+        }
+
+        function updateBattleUI() {
+            document.getElementById('pHpBar').style.width = (playerHP / playerMaxHP * 100) + "%";
+            document.getElementById('pHpText').innerText = `${Math.ceil(playerHP)} / ${playerMaxHP}`;
+            monsters.forEach(m => { const hEl = document.getElementById(`m-hp-${m.id}`); if(hEl) hEl.style.width = (m.hp / m.maxHp * 100) + "%"; });
+            
+            const teamDiv = document.getElementById('heroTeam'); 
+            teamDiv.innerHTML = '';
+            teamInBattle.forEach((h, i) => {
+                const card = document.createElement('div');
+                card.className = `hero-card ${h.currentCD <= 0 ? 'ready' : ''}`;
+                card.style.backgroundImage = `url('${h.img}')`;
+                card.onclick = () => { if(h.currentCD <= 0) castSkill(i); };
+                card.onmousemove = (e) => { const tip = document.getElementById('infoTooltip'); tip.style.display = 'block'; tip.style.left = (e.clientX + 15) + 'px'; tip.style.top = (e.clientY + 15) + 'px'; tip.innerHTML = `<b>${h.name} (Lv.${h.level})</b><br>技能：${h.msg}<br>CD: ${h.currentCD}`; };
+                card.onmouseleave = () => document.getElementById('infoTooltip').style.display = 'none';
+                card.innerHTML = `<div style="position:absolute; bottom:0; width:100%; background:rgba(0,0,0,0.6); font-size:10px; text-align:center;">${h.currentCD<=0?'READY':h.currentCD}</div>`;
+                teamDiv.appendChild(card);
+            });
+        }
+
+        function castSkill(i) {
+            const h = teamInBattle[i];
+            if(h.effect === 'damage') monsters.forEach(m => m.hp -= h.power);
+            if(h.effect === 'heal') playerHP = Math.min(playerMaxHP, playerHP + h.power);
+            if(h.effect === 'heart') { for(let j=0; j<6; j++) boardData[Math.floor(Math.random()*30)] = 'heart'; renderBoard(); }
+            if(h.effect === 'shuffle') initBoard();
+            h.currentCD = h.cd; checkWaveCleared(); updateBattleUI();
+        }
+
+        function initBoard() { boardData = []; for (let i = 0; i < 30; i++) boardData.push(colors[Math.floor(Math.random() * colors.length)]); renderBoard(); }
+        function renderBoard() {
+            const board = document.getElementById('gameBoard');
+            if(!board) return; board.innerHTML = '';
+            boardData.forEach((color, index) => {
+                const orb = document.createElement('div');
+                orb.className = `orb ${color}`; orb.style.backgroundImage = `url('${color}.png')`;
+                orb.onmousedown = () => { isDragging = true; dragIdx = index; };
+                orb.onmouseenter = () => { if(isDragging && dragIdx !== index) { [boardData[dragIdx], boardData[index]] = [boardData[index], boardData[dragIdx]]; dragIdx = index; playMoveSound(); renderBoard(); } };
+                board.appendChild(orb);
+            });
+        }
+        window.onmouseup = () => { if(isDragging) { isDragging = false; processTurn(); } };
+
+        async function processTurn() {
+            await handleElimination();
+            monsters.forEach(m => { m.currentCD--; if(m.currentCD <= 0) { 
+                let hits = (currentPlayingStage === 3 && Math.random() > 0.6) ? 2 : 1;
+                playerHP -= (m.atk * hits); m.currentCD = 3; 
+                document.body.style.backgroundColor = "red"; setTimeout(()=>document.body.style.backgroundColor="black", 100); 
+            } });
+            teamInBattle.forEach(h => h.currentCD = Math.max(0, h.currentCD - 1));
+            updateBattleUI();
+            if(playerHP <= 0) { alert("挑戰失敗..."); switchScreen('mainHub'); }
+        }
+
+        async function handleElimination() {
+            const m = findMatches();
+            if(m.length > 0) {
+                if(monsters.length > 0) monsters[0].hp -= (m.length * 600);
+                m.forEach(g => g.forEach(i => boardData[i] = 'empty'));
+                renderBoard(); await new Promise(r => setTimeout(r, 450));
+                fillBoard(); renderBoard(); await handleElimination();
+            } else { checkWaveCleared(); }
+        }
+
+        function checkWaveCleared() {
+            monsters = monsters.filter(m => { if(m.hp <= 0) { const el = document.getElementById(`m-cont-${m.id}`); if(el) el.remove(); return false; } return true; });
+            if(monsters.length === 0) {
+                if (currentWave < 3) { currentWave++; alert(`進入 Wave ${currentWave}！`); initBattleStage(); }
+                else { alert(`關卡 ${currentPlayingStage} 全通關！魔法石+5`); unlockedStages = Math.min(3, unlockedStages + 1); stones += 5; switchScreen('mainHub'); updateHubUI(); }
+            }
+        }
+
+        function findMatches() {
+            let m = [], v = new Set();
+            for (let r = 0; r < 5; r++) {
+                for (let c = 0; c < 6; c++) {
+                    let i = r * 6 + c; if (boardData[i] === 'empty' || v.has(i)) continue;
+                    let h = [i], vt = [i];
+                    for (let nc = c+1; nc < 6 && boardData[r*6+nc] === boardData[i]; nc++) h.push(r*6+nc);
+                    for (let nr = r+1; nr < 5 && boardData[nr*6+c] === boardData[i]; nr++) vt.push(nr*6+c);
+                    let res = []; if (h.length >= 3) res = res.concat(h); if (vt.length >= 3) res = res.concat(vt);
+                    if (res.length > 0) { const g = Array.from(new Set(res)); m.push(g); g.forEach(idx => v.add(idx)); }
+                }
+            }
+            return m;
+        }
+
+        function fillBoard() {
+            for (let c = 0; c < 6; c++) {
+                let e = 0;
+                for (let r = 4; r >= 0; r--) { if (boardData[r*6+c] === 'empty') e++; else if (e > 0) { boardData[(r+e)*6+c] = boardData[r*6+c]; boardData[r*6+c] = 'empty'; } }
+                for (let r = 0; r < e; r++) boardData[r*6+c] = colors[Math.floor(Math.random()*colors.length)];
+            }
+        }
+    </script>
+</body>
+</html>
